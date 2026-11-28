@@ -15,6 +15,5 @@
     "skipLibCheck": true,
     "types": []
   },
-  "include": ["src"],
-  "exclude": ["src/client"]
+  "include": ["src"]
 }

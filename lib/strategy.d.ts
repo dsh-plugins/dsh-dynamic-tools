@@ -45,8 +45,6 @@ export declare function responsesEnabled(selection: {
     readonly provider: string;
     readonly model: string;
 }, settings: ResponsesSettings): boolean;
-/** 替换单个模型的选择，不展开通配规则，也不改动其它 provider 的同名模型。 */
-export declare function setResponsesOverride(settings: ResponsesSettings, selection: ResponsesOverride): ResponsesSettings;
 /**
  * Decide how one step's route receives dynamic tools.
  *

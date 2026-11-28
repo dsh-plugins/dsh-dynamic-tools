@@ -71,17 +71,6 @@ export function responsesEnabled(selection: { readonly provider: string, readonl
   return override?.enabled ?? settings.routes.some(route => route.provider === selection.provider && matchesAny(route.models, selection.model))
 }
 
-/** 替换单个模型的选择，不展开通配规则，也不改动其它 provider 的同名模型。 */
-export function setResponsesOverride(settings: ResponsesSettings, selection: ResponsesOverride): ResponsesSettings {
-  return {
-    ...settings,
-    overrides: [
-      ...(settings.overrides ?? []).filter(item => item.provider !== selection.provider || item.model !== selection.model),
-      selection,
-    ],
-  }
-}
-
 /**
  * Decide how one step's route receives dynamic tools.
  *
