@@ -1,7 +1,7 @@
-/** 按显式 Responses 路由、declareOnLoad 和 tail 的顺序选择动态工具协议。 */
+/** 按显式 Responses、全量内联、declareOnLoad 和 tail 的顺序选择动态工具协议。 */
 
 /** How one Agent's dynamic tools reach the model. */
-export type ToolStrategy = 'tail' | 'declare' | 'responses'
+export type ToolStrategy = 'tail' | 'declare' | 'responses' | 'inline'
 
 /** provider 精确匹配；models 沿用大小写不敏感的 * 通配规则。 */
 export interface ResponsesRoute {
@@ -30,7 +30,20 @@ export interface StrategyRules {
   readonly providers: readonly string[]
   readonly responses?: readonly ResponsesRoute[]
   readonly responsesOverrides?: readonly ResponsesOverride[]
+  /** 全量内联的模型和 provider 规则；未提供时禁用该策略，空数组匹配全部。 */
+  readonly inlineModels?: readonly string[]
+  readonly inlineProviders?: readonly string[]
 }
+
+/** Kimi 模型直接从顶层声明调用工具，不能依赖 tail 文本定义。 */
+export const DEFAULT_INLINE_MODELS: readonly string[] = Object.freeze([
+  'kimi*',
+  'k2*',
+  'k3*',
+  '*/kimi*',
+  '*/k2*',
+  '*/k3*',
+])
 
 /** Model families whose routes call only tools declared in the request. */
 export const DEFAULT_DECLARE_MODELS: readonly string[] = Object.freeze([
@@ -87,6 +100,8 @@ export function selectStrategy(
 ): ToolStrategy {
   if (selection === undefined) { return 'tail' }
   if (responsesEnabled(selection, { routes: rules.responses ?? [], overrides: rules.responsesOverrides })) { return 'responses' }
+  if (rules.inlineModels !== undefined && rules.inlineProviders !== undefined
+    && matchesAny(rules.inlineModels, selection.model) && matchesAny(rules.inlineProviders, selection.provider)) { return 'inline' }
   if (!matchesAny(rules.models, selection.model)) { return 'tail' }
   if (!matchesAny(rules.providers, selection.provider)) { return 'tail' }
   return 'declare'

@@ -9,7 +9,7 @@ import { registerDisclosure, type DiscloseOptions } from './disclose.ts'
 import type { StableCatalogExecutor } from './executor.ts'
 import { installAgent, type InstallOptions } from './install.ts'
 import { SOURCE_KIND } from './source.ts'
-import { DEFAULT_DECLARE_MODELS, type StrategyRules, type ToolStrategy } from './strategy.ts'
+import { DEFAULT_DECLARE_MODELS, DEFAULT_INLINE_MODELS, type StrategyRules, type ToolStrategy } from './strategy.ts'
 import { createToolLoad, TOOL_LOAD_NAME } from './tool-load.ts'
 import { hostBindings } from './host.ts'
 import { DisclosureHistory } from './history.ts'
@@ -34,6 +34,10 @@ export interface Config {
     prefixes: string[]
     /** Exact names forced into the frozen head. */
     inlineNames: string[]
+    /** 全部当前准入工具直接进入顶层的模型规则。 */
+    inlineModels: string[]
+    /** 全量内联的 provider 规则，空数组匹配全部 provider。 */
+    inlineProviders: string[]
   }
   disclosure: {
     /** Attach definitions to the disclosure, or announce names for `tool_load`. */
@@ -79,6 +83,10 @@ export const Config: z<Config> = z.object({
       .description('Tool-name prefixes disclosed at the conversation tail.'),
     inlineNames: z.array(z.string()).default([])
       .description('Exact names forced into the frozen head.'),
+    inlineModels: z.array(z.string()).default([...DEFAULT_INLINE_MODELS])
+      .description('Model-id patterns whose admitted tools all enter the top-level declarations; empty matches every model.'),
+    inlineProviders: z.array(z.string()).default([])
+      .description('Provider-route patterns restricted to full inlining; empty matches every provider.'),
   }).default({}),
   disclosure: z.object({
     mode: z.union(['schema', 'names']).default('schema')
@@ -132,6 +140,8 @@ function resolveSettings(config: Config): {
   const strategyRules: StrategyRules = {
     models: config.declareOnLoad.models,
     providers: config.declareOnLoad.providers,
+    get inlineModels() { return config.dynamic.inlineModels },
+    get inlineProviders() { return config.dynamic.inlineProviders },
     get responses() { return config.responses.routes },
     get responsesOverrides() { return config.responses.overrides },
   }

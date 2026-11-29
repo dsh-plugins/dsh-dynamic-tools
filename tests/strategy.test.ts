@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { patternMatches, selectStrategy } from '../src/strategy.ts'
+import { DEFAULT_INLINE_MODELS, patternMatches, selectStrategy } from '../src/strategy.ts'
 
 test('a wildcard pattern matches the whole identifier, ignoring case', () => {
   assert.equal(patternMatches('gpt*', 'gpt-6-astra'), true)
@@ -36,4 +36,26 @@ test('a provider restricted to another route keeps the tail strategy', () => {
   const rules = { models: ['gpt*'], providers: ['mclans-gpt'] }
   assert.equal(selectStrategy({ provider: 'mclans-gpt', model: 'gpt-6-sol' }, rules), 'declare')
   assert.equal(selectStrategy({ provider: 'mclans', model: 'gpt-6-sol' }, rules), 'tail')
+})
+
+test('Kimi models use full inlining while explicit Responses routes keep priority', () => {
+  const rules = { models: ['gpt*'], providers: [], inlineModels: DEFAULT_INLINE_MODELS, inlineProviders: [] }
+  assert.equal(selectStrategy({ provider: 'kimi', model: 'k3.1-pro-highspeed' }, rules), 'inline')
+  assert.equal(selectStrategy({ provider: 'kimi-coding', model: 'kimi-for-coding' }, rules), 'inline')
+  assert.equal(selectStrategy({ provider: 'custom', model: 'vendor/k2-instruct' }, rules), 'inline')
+  assert.equal(selectStrategy({ provider: 'custom', model: 'gpt-6.2' }, rules), 'declare')
+  assert.equal(selectStrategy({ provider: 'custom', model: 'other' }, rules), 'tail')
+  const responses = [{ provider: 'kimi', models: ['k3*'] }]
+  assert.equal(selectStrategy({ provider: 'kimi', model: 'k3.1-pro' }, { ...rules, responses }), 'responses')
+})
+
+test('inline empty rules and provider restrictions keep their matching semantics', () => {
+  const rules = { models: ['gpt*'], providers: [], inlineModels: DEFAULT_INLINE_MODELS, inlineProviders: [] }
+  assert.equal(selectStrategy({ provider: 'custom', model: 'other' }, { ...rules, inlineModels: [] }), 'inline')
+  const restricted = { ...rules, inlineProviders: ['kimi'] }
+  assert.equal(selectStrategy({ provider: 'kimi', model: 'k3.1-pro' }, restricted), 'inline')
+  assert.equal(selectStrategy({ provider: 'custom', model: 'k3.1-pro' }, restricted), 'tail')
+  const responses = [{ provider: 'kimi', models: ['k3*'] }]
+  const responsesOverrides = [{ provider: 'kimi', model: 'k3.1-pro', enabled: false }]
+  assert.equal(selectStrategy({ provider: 'kimi', model: 'k3.1-pro' }, { ...rules, responses, responsesOverrides }), 'inline')
 })

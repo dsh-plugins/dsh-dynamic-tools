@@ -61,6 +61,7 @@ export declare class StableCatalogExecutor implements ToolExecutor {
     /** Model-facing projection shared by catalog, disclosures and load. */
     projectDefinition(definition: ToolDefinition): ToolSchemaLike;
     /**
+     * inline 按当前准入生成完整顶层列表，确保新发现工具也获得原生声明。
      * 原生策略沿用已保存头部的名单；定义发生变化时就地替换，避免依赖同名追加。
      * declare 仍把已加载定义加入顶层，切回原生时按该已保存头部建立新基线。
      * @param tools - definitions this step admits, in registry order.

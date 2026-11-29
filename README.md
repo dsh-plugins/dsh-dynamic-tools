@@ -1,16 +1,17 @@
 # Dynamic tools
 
-此插件保持顶层工具名单稳定，并为显式配置的 Responses 路由在历史原位置追加 `additional_tools`。新增动态工具不改变顶层声明；已有顶层工具的定义发生变化时，原生路由直接更新对应声明。
+此插件按路由管理顶层工具声明，并为显式配置的 Responses 路由在历史原位置追加 `additional_tools`。Kimi 等 `inline` 路由将当前准入工具全量放入顶层；其它策略保持初始名单或按需追加。
 
 ## 路由与协议
 
 | 策略 | 动态定义的位置 | 加载后顶层 `tools` | 适用路由 |
 | --- | --- | --- | --- |
 | `responses` | `input` 中的原生 `additional_tools` | 保持初始基线 | 显式配置且支持该协议的 Responses HTTP/SSE 端点 |
+| `inline` | 所有当前准入工具直接进入顶层声明 | 随工具准入或定义变化更新 | 默认命中 Kimi 系列，及 `dynamic.inlineModels` 的其它路由 |
 | `declare` | `tool_load` 后进入顶层声明 | 会变化，可能使旧缓存失效 | 命中 `declareOnLoad` 的其它路由 |
 | `tail` | 插件持久化的普通上下文消息 | 保持初始基线 | 能按文本定义调用工具的其它模型 |
 
-优先级为 `responses` → `declare` → `tail`。`responses.routes` 默认为空，不能仅凭模型名推断端点支持原生追加。每条规则的 `provider` 精确匹配；`models` 支持现有的大小写不敏感 `*` 通配、整串匹配，空数组表示该 provider 的全部模型。provider、baseURL 和模型别名均可自定义，插件不限定 OpenAI 官方域名。
+优先级为 `responses` → `inline` → `declare` → `tail`。`responses.routes` 默认为空，不能仅凭模型名推断端点支持原生追加。每条规则的 `provider` 精确匹配；`models` 支持现有的大小写不敏感 `*` 通配、整串匹配，空数组表示该 provider 的全部模型。provider、baseURL 和模型别名均可自定义，插件不限定 OpenAI 官方域名。
 
 `additional_tools` 与 `tool_search_output` 是两种不同协议。前者直接在指定历史位置引入工具；后者对应一次原生 `tool_search` 调用的检索结果，必须保留其调用关联。本插件已有精确工具名称与分类，使用前者，不伪造检索调用，也不把普通消息中的 JSON 当作原生声明。[OpenAI 工具加载文档](https://developers.openai.com/api/docs/guides/tools-tool-search#add-tools-at-a-specific-point-in-the-input)、[Codex 实现](https://github.com/openai/codex/blob/aea4c6ee4b652d84b416731b11c2b8299d767209/codex-rs/core/src/context/world_state/top_level_tools.rs#L215-L309)。
 
@@ -48,6 +49,8 @@ dsh plugin --profile web add C:/Projects/self/dsh-plugins/dsh-loader C:/Projects
     dynamic:
       names: ['exit_plan_mode']
       prefixes: ['mcp__']
+      inlineModels: ['kimi*', 'k2*', 'k3*', '*/kimi*', '*/k2*', '*/k3*']
+      inlineProviders: []
     disclosure:
       mode: schema
       requireLoad: false
@@ -62,7 +65,9 @@ dsh plugin --profile web add C:/Projects/self/dsh-plugins/dsh-loader C:/Projects
 
 新增的 Responses 路由也可以在 loader 的“动态工具”配置卡片中保存，持久化路径为 `<profile>/config/dsh-dynamic-tools/config.json`。已有持久化值优先于 profile 中的初始默认值；保存后从下一步开始重新判定路由。其余既有配置仍在 profile 设置。
 
-模型卡片中的“启用原生工具路由”开关由配套插件 `@dsh-plugin/dsh-llm-enhancement` 提供。该开关使用本插件的 `responses.overrides` 保存精确的 provider/model 选择，优先于 `responses.routes` 的通配规则。取消勾选只关闭该模型的原生策略，不改变同一通配规则下的其它模型。删除对应 override 可恢复继承通配规则；关闭原生策略后继续按 `declareOnLoad` 和 `tail` 的顺序判定。
+模型卡片中的“启用原生工具路由”开关由配套插件 `@dsh-plugin/dsh-llm-enhancement` 提供。该开关使用本插件的 `responses.overrides` 保存精确的 provider/model 选择，优先于 `responses.routes` 的通配规则。取消勾选只关闭该模型的原生策略，不改变同一通配规则下的其它模型。删除对应 override 可恢复继承通配规则；关闭原生策略后继续按全量内联、`declareOnLoad` 和 `tail` 的顺序判定。
+
+Kimi 等只接受原生工具声明的模型使用 `inline`。首步及后续步骤都会把当前准入的完整工具列表放入顶层 `tools`，包括 `exit_plan_mode` 和运行中新增的 MCP 工具，模型无需调用 `tool_load`。工具新增、移除或定义变化会更新下一步的请求头；未发生变化时列表内容保持稳定。
 
 | 字段 | 默认 | 行为 |
 | --- | --- | --- |
@@ -71,6 +76,8 @@ dsh plugin --profile web add C:/Projects/self/dsh-plugins/dsh-loader C:/Projects
 | `dynamic.names` | `['exit_plan_mode']` | 首次捕获时从静态头部排除的精确名称 |
 | `dynamic.prefixes` | `[]` | 按前缀排除，如 `mcp__` |
 | `dynamic.inlineNames` | `[]` | 强制进入初始头部；`tool_load` 始终列入 |
+| `dynamic.inlineModels` | Kimi/K2/K3 及命名空间规则 | 命中后所有当前准入工具直接进入顶层，无需 `tool_load`；空数组匹配全部模型 |
+| `dynamic.inlineProviders` | `[]` | 全量内联的 provider 通配规则，空表示不限 |
 | `disclosure.mode` | `schema` | 自动披露定义；`names` 只公告名称，等待 `tool_load` |
 | `disclosure.requireLoad` | `false` | 为 true 时只公告名称，加载成功并保存后才允许动态调用 |
 | `disclosure.maxToolsPerMessage` | `8` | 每条声明或通知的工具数上限 |

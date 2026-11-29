@@ -96,6 +96,7 @@ export class StableCatalogExecutor implements ToolExecutor {
   }
 
   /**
+   * inline 按当前准入生成完整顶层列表，确保新发现工具也获得原生声明。
    * 原生策略沿用已保存头部的名单；定义发生变化时就地替换，避免依赖同名追加。
    * declare 仍把已加载定义加入顶层，切回原生时按该已保存头部建立新基线。
    * @param tools - definitions this step admits, in registry order.
@@ -108,6 +109,14 @@ export class StableCatalogExecutor implements ToolExecutor {
     const selection = this.agent.model.current()
     this.stepRoute = selection === undefined ? undefined : { provider: selection.provider, model: selection.model }
     this.stepStrategy = selectStrategy(selection, this.options.strategyRules)
+    if (this.stepStrategy === 'inline') {
+      const catalog = Object.freeze(tools.map(definition => this.host.deepFreeze(this.projectDefinition(definition))))
+      this.catalog = catalog
+      this.catalogNames.clear()
+      for (const schema of catalog) { this.catalogNames.add(schema.name) }
+      this.stepCatalog = catalog
+      return { schemas: [...catalog] }
+    }
     const header = this.stepStrategy === 'responses' ? this.agent.session.requestHeader() : undefined
     if (header !== undefined && previousStrategy !== 'responses') {
       const recorded = header.tools ?? []

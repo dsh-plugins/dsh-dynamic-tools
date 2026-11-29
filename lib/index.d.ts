@@ -19,6 +19,10 @@ export interface Config {
         prefixes: string[];
         /** Exact names forced into the frozen head. */
         inlineNames: string[];
+        /** 全部当前准入工具直接进入顶层的模型规则。 */
+        inlineModels: string[];
+        /** 全量内联的 provider 规则，空数组匹配全部 provider。 */
+        inlineProviders: string[];
     };
     disclosure: {
         /** Attach definitions to the disclosure, or announce names for `tool_load`. */
