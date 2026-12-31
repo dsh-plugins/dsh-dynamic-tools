@@ -1,17 +1,9 @@
-/** 保持声明基线稳定，动态工具复用宿主执行管线，并按当步准入与已保存定义校验。 */
+/** 保持声明基线稳定，按策略投影顶层工具列表，并为 `tools/pre-execute` 提供准入与按需加载校验。 */
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { HostBindings } from './host.ts'
-import type {
-  ResolvedToolSet,
-  ToolBatchInput,
-  ToolBatchResult,
-  ToolDefinition,
-  ToolExecutor,
-  ToolModelInput,
-} from '@deepseek-ai/dsh-tools'
-import type { ScopeKey } from '@deepseek-ai/dsh-scope'
 import {
   classifyTool,
   extendCatalog,
@@ -34,13 +26,13 @@ export interface DisclosureStateHandle {
   definitions(): ReadonlyMap<string, ToolSchemaLike>
 }
 
-/** Runtime settings the executor reads on every step. */
+/** Runtime settings the controller reads on every step. */
 export interface ExecutorOptions {
   /** Whether a dynamic tool must be loaded before it may run. */
   readonly requireLoad: boolean
   /** Configured denial reasons by tool name. */
   readonly unavailableReasons: Readonly<Record<string, string>>
-  /** Concurrency used when the loop supplies none. */
+  /** Concurrency used when the loop supplies no limit. */
   readonly maxParallelCalls: number
   /** Route matching rules for the declare-on-load strategy. */
   readonly strategyRules: StrategyRules
@@ -49,9 +41,10 @@ export interface ExecutorOptions {
 }
 
 /**
- * Executes the frozen declaration head plus admitted dynamic tools.
+ * Tracks the frozen declaration head per agent and computes per-step projections
+ * and pre-execute denials for DSH 0.4.1-alpha.1 native hooks.
  */
-export class StableCatalogExecutor implements ToolExecutor {
+export class StableCatalogExecutor {
   /** 原生路由只更新已有顶层工具的定义，保持名单及顺序不变。 */
   private catalog: readonly ToolSchemaLike[] | undefined
   /** Names the head declares. */
@@ -60,8 +53,6 @@ export class StableCatalogExecutor implements ToolExecutor {
   private lastAdmitted: readonly ToolDefinition[] = []
   private noWiderSandbox = false
   private stepCatalog: readonly ToolSchemaLike[] = []
-  /** Names the current batch's step admits. */
-  private admittedNames: ReadonlySet<string> = new Set()
   /** Strategy settled by the current step's assembly, so every reader agrees. */
   private stepStrategy: ToolStrategy | undefined
   private stepRoute: { readonly provider: string, readonly model: string } | undefined
@@ -102,7 +93,7 @@ export class StableCatalogExecutor implements ToolExecutor {
    * @param tools - definitions this step admits, in registry order.
    * @returns the frozen model-facing catalog.
    */
-  describe(tools: readonly ToolDefinition[]): ToolModelInput {
+  describe(tools: readonly ToolDefinition[]): { schemas: ToolSchemaLike[] } {
     this.lastAdmitted = tools
     this.noWiderSandbox = hasNoWiderSandbox(this.agent)
     const previousStrategy = this.stepStrategy
@@ -147,26 +138,35 @@ export class StableCatalogExecutor implements ToolExecutor {
   }
 
   /**
-   * Execute one batch against the frozen head and the admitted dynamic set.
-   * @param input - original calls, admission, agent, and logging step.
-   * @returns settled results in model order.
+   * 供 `tools/pre-execute` 校验：对需要按需加载的动态工具要求先调用 `tool_load`，
+   * 对已声明但当前未准入的工具返回配置好的不可用原因。
+   * @param name - tool name the model called.
+   * @param admittedNames - tool names currently admitted for this agent.
+   * @returns denial message string, or undefined to allow execution.
    */
-  execute(input: ToolBatchInput): Promise<ToolBatchResult> {
-    this.admittedNames = new Set((input.toolSet?.view(this.agent) ?? new Map<string, ToolDefinition>()).keys())
-    const pipeline = new this.host.ToolExecutionPipeline(this.ctx, {
-      get: (name: string, scope: ScopeKey | undefined, toolSet: ResolvedToolSet | undefined) => this.resolve(name, scope, toolSet),
-      reject: (name: string) => this.reject(name),
-    })
-    return this.host.executeToolBatch(input, pipeline, () => input.maxParallelToolCalls ?? this.options.maxParallelCalls)
+  checkPreExecute(name: string, admittedNames: ReadonlySet<string>): string | undefined {
+    const strategy = this.planStrategy()
+    if (strategy === 'inline') { return undefined }
+    if (admittedNames.has(name)) {
+      if (strategy === 'responses') {
+        const current = this.lastAdmitted.find(definition => definition.name === name)
+        const declared = this.stepCatalog.find(schema => schema.name === name) ?? this.state.definitions().get(name)
+        const currentSchema = current && this.projectDefinition(current)
+        if (currentSchema && declared && toolSignature(currentSchema) !== toolSignature(declared)) {
+          return loadFirstReason(name)
+        }
+        return undefined
+      }
+      if (this.catalogNames.has(name) || !this.requiresLoad()) { return undefined }
+      return this.state.loaded().has(name) ? undefined : loadFirstReason(name)
+    }
+    if (!this.catalogNames.has(name) && !this.state.disclosed().has(name)
+      && !(strategy === 'responses' && this.state.definitions().has(name))) { return undefined }
+    return unavailableReason(name, this.options.unavailableReasons[name])
   }
 
   /**
    * How this step's route receives dynamic tools.
-   *
-   * The assembly that described this step's head fixes it once. Every later
-   * reader in the same step — declaration names, the load requirement, the
-   * disclosure listener — sees that one decision, so a model switch cannot make
-   * the head and the announcement disagree.
    * @returns the recorded strategy, or the current route's before any assembly.
    */
   planStrategy(): ToolStrategy {
@@ -175,7 +175,7 @@ export class StableCatalogExecutor implements ToolExecutor {
 
   /** 配置保存仅影响下次组装，发送时必须仍是本步捕获的原生路由。 */
   matchesResponsesRoute(request: { readonly provider: string, readonly model: string }): boolean {
-    return this.stepStrategy === 'responses' && this.stepRoute?.provider === request.provider && this.stepRoute.model === request.model
+    return this.stepStrategy === 'responses' && this.stepRoute?.provider === request.provider && this.stepRoute?.model === request.model
   }
 
   /**
@@ -194,9 +194,6 @@ export class StableCatalogExecutor implements ToolExecutor {
 
   /**
    * Append every loaded definition to the frozen head.
-   * A loaded tool the step still admits uses its live definition, so argument
-   * validation matches the call it will run; a tool that no longer admits keeps
-   * the definition the model read, because the head must not shrink.
    * @param catalog - frozen declaration head.
    * @returns the head followed by the loaded definitions, in load order.
    */
@@ -211,10 +208,7 @@ export class StableCatalogExecutor implements ToolExecutor {
     return extendCatalog(catalog, declared)
   }
 
-  /**
-   * Report once that a declare route cannot load anything because the frozen
-   * head does not declare the load tool.
-   */
+  /** Report once that a declare route cannot load anything because the load tool is absent from its frozen head. */
   private reportMissingLoadTool(): void {
     if (this.loadWarningReported || this.catalogNames.has(this.options.loadToolName)) { return }
     this.loadWarningReported = true
@@ -223,49 +217,6 @@ export class StableCatalogExecutor implements ToolExecutor {
       this.agent.id,
       this.options.loadToolName,
     )
-  }
-
-  /**
-   * Resolve one call name: the step's admission first, then the registered
-   * definition for a name the head declares or the model was told about.
-   * @param name - tool name the model called.
-   * @param scope - calling agent scope.
-   * @param toolSet - step admission, when one exists.
-   * @returns the definition to run, or undefined for an unknown tool.
-   */
-  private resolve(
-    name: string,
-    scope: ScopeKey | undefined,
-    toolSet: ResolvedToolSet | undefined,
-  ): ToolDefinition | undefined {
-    const admitted = toolSet?.view(scope).get(name)
-    if (admitted !== undefined) { return admitted }
-    if (!this.catalogNames.has(name) && !this.state.disclosed().has(name)
-      && !(this.planStrategy() === 'responses' && this.state.definitions().has(name))) { return undefined }
-    return this.ctx.tools.definitions(this.agent).find(definition => definition.name === name)
-  }
-
-  /**
-   * Decide the model-facing denial for a declared but unadmitted name, and for a
-   * dynamic tool that must be loaded first. Runs before policy and approval.
-   * @param name - tool name the model called.
-   * @returns the denial, or undefined to let dispatch proceed.
-   */
-  private reject(name: string): Error | undefined {
-    if (this.admittedNames.has(name)) {
-      if (this.planStrategy() === 'responses') {
-        const current = this.lastAdmitted.find(definition => definition.name === name)
-        const declared = this.stepCatalog.find(schema => schema.name === name) ?? this.state.definitions().get(name)
-        const currentSchema = current && this.projectDefinition(current)
-        if (!currentSchema || !declared || toolSignature(currentSchema) !== toolSignature(declared)) { return new Error(loadFirstReason(name)) }
-        return undefined
-      }
-      if (this.catalogNames.has(name) || !this.requiresLoad()) { return undefined }
-      return this.state.loaded().has(name) ? undefined : new Error(loadFirstReason(name))
-    }
-    if (!this.catalogNames.has(name) && !this.state.disclosed().has(name)
-      && !(this.planStrategy() === 'responses' && this.state.definitions().has(name))) { return undefined }
-    return new Error(unavailableReason(name, this.options.unavailableReasons[name]))
   }
 
   /** Whether a dynamic tool must be loaded before it may run on this route. */

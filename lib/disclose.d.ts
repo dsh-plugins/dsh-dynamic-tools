@@ -15,6 +15,7 @@ export interface DiscloseOptions {
     readonly limits: DisclosureLimits;
     readonly requireLoad: boolean;
     readonly announceRemovals: boolean;
+    readonly prepareStep?: (agent: Agent) => void;
     readonly strategy: (agent: Agent) => ToolStrategy | undefined;
     readonly catalogNames: (agent: Agent) => ReadonlySet<string>;
     readonly project?: (agent: Agent, definition: ToolDefinition) => ToolSchemaLike;

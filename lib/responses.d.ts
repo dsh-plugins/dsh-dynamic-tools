@@ -1,10 +1,9 @@
-import type { ResponsesToolAddition, ResponsesToolAdditionRecord } from '@dsh-plugin/dsh-loader';
 import type { UserMessage } from '@deepseek-ai/dsh-llm';
 import { type ToolSchemaLike } from './catalog.ts';
 import type { DisclosedState, DisclosureLimits, DisclosureBatch } from './disclosure.ts';
 import type { FoldableMessage } from './fold.ts';
 import type { HostBindings } from './host.ts';
-import { type ResponsesToolNotice } from './source.ts';
+import { type ResponsesToolAddition, type ResponsesToolAdditionRecord, type ResponsesToolNotice } from './source.ts';
 /** 有效历史中带原生声明或公告元数据的消息投影。 */
 export interface ResponsesMessage extends FoldableMessage {
     readonly id?: string;

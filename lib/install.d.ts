@@ -1,11 +1,8 @@
 /**
- * Per-Agent installation of the frozen-catalog executor.
+ * Per-Agent registration of the frozen-catalog controller.
  *
- * Every installation is one plugin-owned effect, so unload releases exactly the
- * registrations this plugin made, and an agent's disposal releases its executor
- * immediately instead of retaining it until the plugin unloads. A scope that
- * already selected another executor keeps it: this plugin then stays out of the
- * declaration path instead of replacing that selection.
+ * DSH 0.4.1-alpha.1 removed `ToolsService.setExecutor`; interception now runs
+ * through `agent/pre-step`, `llm/stream`, and `tools/pre-execute`.
  *
  * @module dsh-dynamic-tools/install
  */
@@ -28,16 +25,16 @@ export interface InstallOptions {
     readonly executor: ExecutorOptions;
     /** Preset ids this plugin leaves alone. */
     readonly skipPresets: readonly string[];
-    /** Executors by agent, shared with the disclosure listener. */
+    /** Executors by agent, shared with the pre-step, stream, and pre-execute listeners. */
     readonly executors: WeakMap<Agent, StableCatalogExecutor>;
     /** Agents already reported, so each diagnostic appears once. */
     readonly reported: WeakSet<Agent>;
 }
 /**
- * Install the frozen-catalog executor for one agent.
- * @param ctx - plugin context that owns the registration.
- * @param agent - agent whose scope receives the executor.
+ * Register the frozen-catalog controller for one agent.
+ * @param ctx - plugin context that owns the cleanup effect.
+ * @param agent - agent to track.
  * @param options - installation settings.
- * @param release - disposer registry, so agent disposal can release the executor.
+ * @param release - disposer registry, so agent disposal can release the controller.
  */
 export declare function installAgent(ctx: Context, agent: Agent, options: InstallOptions, release: WeakMap<Agent, () => void>): void;

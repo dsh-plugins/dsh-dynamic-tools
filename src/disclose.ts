@@ -1,12 +1,10 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
-import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { ToolSchemaLike } from './catalog.ts'
 import { oversizedNames, planDisclosure, type DisclosureLimits } from './disclosure.ts'
 import type { DisclosureHistory } from './history.ts'
 import type { HostBindings } from './host.ts'
-import { additionMessage, canLoadNative, planResponsesDisclosure } from './responses.ts'
 import { renderDisclosure } from './render.ts'
 import type { SourceKind } from './source.ts'
 import type { ToolStrategy } from './strategy.ts'
@@ -19,22 +17,11 @@ export interface DiscloseOptions {
   readonly limits: DisclosureLimits
   readonly requireLoad: boolean
   readonly announceRemovals: boolean
+  readonly prepareStep?: (agent: Agent) => void
   readonly strategy: (agent: Agent) => ToolStrategy | undefined
   readonly catalogNames: (agent: Agent) => ReadonlySet<string>
   readonly project?: (agent: Agent, definition: ToolDefinition) => ToolSchemaLike
   readonly admitted: (agent: Agent) => readonly ToolDefinition[] | undefined
-}
-
-/** 原生定义单独成消息，文字通知不与 additional_tools 共用同一消息位置。 */
-function nativeMessages(agent: Agent, candidates: readonly ToolSchemaLike[], topLevel: ReadonlySet<string>, options: DiscloseOptions): readonly UserMessage[] {
-  const plan = planResponsesDisclosure(candidates, options.history.read(agent, 'responses'), options.limits, options.requireLoad, topLevel)
-  return [
-    ...plan.additions.map(schemas => additionMessage(options.host, schemas)),
-    ...plan.notices.map(({ notice, text }) => options.host.createUserMessage({
-      content: [{ type: 'text', text }],
-      source: { kind: options.sourceKind, form: 'catalog', responsesToolNotice: notice },
-    })),
-  ]
 }
 
 /** 其它 pre-step 处理完成后生成待提交消息，异常沿宿主失败管线报告。 */
@@ -49,29 +36,26 @@ export function registerDisclosure(ctx: Context, options: DiscloseOptions): void
   ctx.on('agent/pre-step', async ({ agent, signal }, next): Promise<PreStepDecision> => {
     const decision = await next()
     if (decision.kind === 'reject' || signal.aborted) { return decision }
+    options.prepareStep?.(agent)
     const admitted = options.admitted(agent)
     if (!admitted) { return decision }
     const strategy = options.strategy(agent) ?? 'tail'
+    // `inline` 已将全部准入工具放入顶层声明；`responses` 复用 DSH 0.4.1-alpha.1 原生 ToolHistory 机制。
+    if (strategy === 'inline' || strategy === 'responses') { return decision }
     const catalog = options.catalogNames(agent)
     const all = admitted.map(definition => options.project?.(agent, definition) ?? options.host.projectToolSchema(definition, true))
     const candidates = all.filter(schema => !catalog.has(schema.name))
     const state = options.history.read(agent, strategy)
     const limits = strategy === 'declare' || options.requireLoad ? { ...options.limits, mode: 'names' as const } : options.limits
     for (const name of state.damaged) { report(agent, `damaged:${name}`, () => ctx.logger.warn('dsh-dynamic-tools: 定义 %s 损坏，将重新披露', name)) }
-    const oversized = strategy === 'responses' ? candidates.filter(schema => !canLoadNative(schema, limits)).map(schema => schema.name) : oversizedNames(candidates, limits)
+    const oversized = oversizedNames(candidates, limits)
     for (const name of oversized) { report(agent, `oversized:${name}`, () => ctx.logger.warn('dsh-dynamic-tools: %s 超过声明大小限制，tool_load 将报告 tooLarge', name)) }
-    let messages: readonly UserMessage[]
-    if (strategy === 'responses') {
-      // 顶层工具参与可用性判断，但定义已由本步请求头发送。
-      messages = nativeMessages(agent, all, catalog, options)
-    } else {
-      const available = new Set(candidates.map(schema => schema.name))
-      const removed = options.announceRemovals ? [...state.disclosed.keys()].filter(name => !available.has(name) && !catalog.has(name)) : []
-      messages = planDisclosure(candidates, removed, state, limits).map(batch => options.host.createUserMessage({
-        content: [{ type: 'text', text: renderDisclosure(batch, strategy) }],
-        source: { kind: options.sourceKind, form: 'catalog' },
-      }))
-    }
+    const available = new Set(candidates.map(schema => schema.name))
+    const removed = options.announceRemovals ? [...state.disclosed.keys()].filter(name => !available.has(name) && !catalog.has(name)) : []
+    const messages = planDisclosure(candidates, removed, state, limits).map(batch => options.host.createUserMessage({
+      content: [{ type: 'text', text: renderDisclosure(batch, strategy) }],
+      source: { kind: options.sourceKind, form: 'catalog' },
+    }))
     return messages.length ? { ...decision, messages: [...decision.messages, ...messages] } : decision
   })
 }

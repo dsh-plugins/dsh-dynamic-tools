@@ -1,7 +1,7 @@
-/** 冻结工具头部，按路由选择 Responses 原生追加、按需声明或尾部文本披露。 */
+/** 冻结工具头部，按路由选择原生机制（responses）、全量内联（inline）、按需声明（declare）或尾部文本披露（tail）。 */
 
-import z from 'schemastery'
-import type { HostAPI, CordisContext } from '@dsh-plugin/dsh-loader'
+import z from '@deepseek-ai/schemastery'
+import { defineConfig, registerPluginConfig } from '@dsh-plugin/dsh-config-api/host'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ClassificationRules } from './catalog.ts'
@@ -13,19 +13,18 @@ import { DEFAULT_DECLARE_MODELS, DEFAULT_INLINE_MODELS, type StrategyRules, type
 import { createToolLoad, TOOL_LOAD_NAME } from './tool-load.ts'
 import { hostBindings } from './host.ts'
 import { DisclosureHistory } from './history.ts'
-import { projectResponsesRecords, type ResponsesMessage } from './responses.ts'
 
 /** Cordis plugin name. */
 export const name = '@dsh-plugin/dsh-dynamic-tools'
 
 /** Services the plugin registers into. */
-export const inject = ['dshLoader', 'tools', 'agents', 'agentPresets', 'systemPrompt', 'llm']
+export const inject = ['tools', 'agents', 'agentPresets', 'systemPrompt', 'llm']
 
 /** Tool-selection and disclosure settings. */
 export interface Config {
   /** Install for agents that already exist when this plugin loads. */
   installExistingAgents: boolean
-  /** Preset ids left untouched, so their own executor keeps the declaration path. */
+  /** Preset ids left untouched, so their own composition keeps the declaration path. */
   skipPresets: string[]
   dynamic: {
     /** Exact tool names disclosed at the conversation tail. */
@@ -59,7 +58,7 @@ export interface Config {
     /** Provider-route patterns restricted to that handling; empty matches every provider. */
     providers: string[]
   }
-  /** 仅显式配置的 HTTP/SSE Responses 路由使用 additional_tools。 */
+  /** 仅显式配置的 Responses 路由走 DSH 原生 ToolHistory 机制。 */
   responses: {
     routes: { provider: string, models: string[] }[]
     overrides?: { provider: string, model: string, enabled: boolean }[]
@@ -71,11 +70,11 @@ export interface Config {
 }
 
 /** Schemastery validation; invalid values fail at load. */
-export const Config: z<Config> = z.object({
+export const Config = z.object({
   installExistingAgents: z.boolean().default(true)
     .description('Install for agents that already exist when this plugin loads.'),
   skipPresets: z.array(z.string()).default(['ptc'])
-    .description('Preset ids whose own tool executor keeps the declaration path.'),
+    .description('Preset ids whose own tool composition keeps the declaration path.'),
   dynamic: z.object({
     names: z.array(z.string()).default(['exit_plan_mode'])
       .description('Exact tool names disclosed at the conversation tail.'),
@@ -145,8 +144,6 @@ function resolveSettings(config: Config): {
     get responses() { return config.responses.routes },
     get responsesOverrides() { return config.responses.overrides },
   }
-  // A route that declares loaded tools needs the loader in its head, so a
-  // deployment cannot classify it onto the tail and lose the only path in.
   const inlineNames = config.dynamic.inlineNames.includes(TOOL_LOAD_NAME)
     ? config.dynamic.inlineNames
     : [...config.dynamic.inlineNames, TOOL_LOAD_NAME]
@@ -185,36 +182,59 @@ function resolveSettings(config: Config): {
 }
 
 /**
- * Register the load tool, the frozen catalog per agent, and tail disclosure.
+ * Register the load tool, per-agent catalog tracking, stream projection, pre-step disclosure, and pre-execute guard.
  * @param ctx - plugin context owning every registration.
  * @param config - validated plugin configuration.
  */
-export async function apply(ctx: Context & { dshLoader: HostAPI }, config: Config): Promise<void> {
-  const loader = ctx.dshLoader
-  const host = hostBindings(loader)
+export async function apply(ctx: Context, config: Config): Promise<void> {
+  const host = hostBindings()
   const history = new DisclosureHistory()
-  const owner = ctx as unknown as CordisContext
-  const preferences = await loader.config.register<{ responses: Config['responses'] }>(owner, {
-    id: 'dsh-dynamic-tools', packageName: name, title: '动态工具',
-    fields: [{ type: 'object', key: 'responses', label: 'Responses 原生声明', fields: [{
-      type: 'array', key: 'routes', label: '启用路由', default: config.responses.routes.map(route => ({ provider: route.provider, models: [...route.models] })),
-      description: '仅填写支持 additional_tools 的 Responses HTTP/SSE 路由。provider 精确匹配，models 支持 *，空数组匹配全部模型。',
-      item: { type: 'object', label: '路由', fields: [
-        { type: 'text', key: 'provider', label: 'Provider ID', required: true },
-        { type: 'array', key: 'models', label: '模型规则', default: [], item: { type: 'text', label: '模型规则' } },
-      ] },
-    }, {
-      type: 'array', key: 'overrides', label: '模型卡片选择', default: (config.responses.overrides ?? []).map(item => ({ ...item })),
-      description: '模型卡片的精确选择优先于启用路由；删除对应项后恢复通配规则。',
-      item: { type: 'object', label: '模型', fields: [
-        { type: 'text', key: 'provider', label: 'Provider ID', required: true },
-        { type: 'text', key: 'model', label: '模型 ID', required: true },
-        { type: 'boolean', key: 'enabled', label: '启用原生工具路由', default: false },
-      ] },
-    }] }],
-  })
+  const preferences = await registerPluginConfig<{ responses: Config['responses'] }>(
+    ctx as unknown as Parameters<typeof registerPluginConfig>[0],
+    defineConfig({
+      id: 'dsh-dynamic-tools',
+      packageName: name,
+      title: '动态工具',
+      fields: [{
+        type: 'object',
+        key: 'responses',
+        label: 'Responses 原生声明',
+        fields: [{
+          type: 'array',
+          key: 'routes',
+          label: '启用路由',
+          default: config.responses.routes.map(route => ({ provider: route.provider, models: [...route.models] })),
+          description: '填写使用 DSH 原生 ToolHistory 机制的 Responses 路由。provider 精确匹配，models 支持 *，空数组匹配全部模型。',
+          item: {
+            type: 'object',
+            label: '路由',
+            fields: [
+              { type: 'text', key: 'provider', label: 'Provider ID', required: true },
+              { type: 'array', key: 'models', label: '模型规则', default: [], item: { type: 'text', label: '模型规则' } },
+            ],
+          },
+        }, {
+          type: 'array',
+          key: 'overrides',
+          label: '模型卡片选择',
+          default: (config.responses.overrides ?? []).map(item => ({ ...item })),
+          description: '模型卡片的精确选择优先于启用路由；删除对应项后恢复通配规则。',
+          item: {
+            type: 'object',
+            label: '模型',
+            fields: [
+              { type: 'text', key: 'provider', label: 'Provider ID', required: true },
+              { type: 'text', key: 'model', label: '模型 ID', required: true },
+              { type: 'boolean', key: 'enabled', label: '启用原生工具路由', default: false },
+            ],
+          },
+        }],
+      }],
+    }),
+  )
   config = { ...config, responses: preferences.get().value.responses }
   preferences.watch(({ value }) => { config.responses = value.responses })
+
   const settings = resolveSettings(config)
   const executors = new WeakMap<Agent, StableCatalogExecutor>()
   const release = new WeakMap<Agent, () => void>()
@@ -226,14 +246,36 @@ export async function apply(ctx: Context & { dshLoader: HostAPI }, config: Confi
   const project = (agent: Agent, definition: Parameters<StableCatalogExecutor['projectDefinition']>[0]) =>
     executors.get(agent)?.projectDefinition(definition) ?? host.projectToolSchema(definition, true)
 
-  loader.llm.registerResponsesToolAdditions(owner, request => {
-    if (!request.sessionId || request.purpose !== undefined) { return undefined }
-    const agent = ctx.agents.list().find(agent => agent.session.id === request.sessionId)
+  const rewrittenRequests = new WeakSet<object>()
+  ctx.on('llm/stream', (options, next) => {
+    if (rewrittenRequests.has(options) || !options.sessionId || options.purpose !== undefined) { return next() }
+    const agent = ctx.agents.list().find(candidate => candidate.session.id === options.sessionId)
     const executor = agent && executors.get(agent)
-    if (!executor || executor.planStrategy() !== 'responses') { return undefined }
-    if (!executor.matchesResponsesRoute(request)) { throw new Error('dsh-dynamic-tools: 原生声明已按本步路由准备，但发送路由发生变化；请在下一步重新选择模型') }
-    return projectResponsesRecords(request.messages as readonly ResponsesMessage[])
-  }, { preferTopLevel: true })
+    if (!agent || !executor) { return next() }
+    const currentTools = ctx.tools.getAll(agent)
+    const projected = executor.describe(currentTools)
+    if (executor.planStrategy() === 'responses') {
+      // Responses 路由直接复用 DSH 0.4.1-alpha.1 原生 ToolHistory 与协议投影。
+      return next()
+    }
+    const { toolHistory: _toolHistory, ...rest } = options
+    const nextOptions = {
+      ...rest,
+      tools: projected.schemas.map(schema => ({ name: schema.name, description: schema.description, parameters: schema.parameters })),
+    }
+    rewrittenRequests.add(nextOptions)
+    return ctx.llm.stream(nextOptions)
+  })
+
+  ctx.on('tools/pre-execute', async (exec, next) => {
+    const agent = exec.agent
+    const executor = agent && executors.get(agent)
+    if (!agent || !executor) { return next() }
+    const admittedNames = new Set(ctx.tools.getAll(agent).map(definition => definition.name))
+    const denial = executor.checkPreExecute(exec.name, admittedNames)
+    if (denial !== undefined) { return { kind: 'deny', reason: denial } }
+    return next()
+  })
 
   ctx.effect(() => ctx.tools.register(createToolLoad({
     sourceKind: SOURCE_KIND,
@@ -248,8 +290,6 @@ export async function apply(ctx: Context & { dshLoader: HostAPI }, config: Confi
     return undefined
   })
 
-  // An agent's executor belongs to that agent: release it with the agent instead
-  // of retaining every closed session's executor until this plugin unloads.
   ctx.on('agent/disposed', ({ agent }) => {
     release.get(agent)?.()
   })
@@ -262,6 +302,11 @@ export async function apply(ctx: Context & { dshLoader: HostAPI }, config: Confi
   registerDisclosure(ctx, {
     ...settings.disclose,
     host, history,
+    prepareStep: agent => {
+      const executor = executors.get(agent)
+      if (!executor) { return }
+      executor.describe(ctx.tools.getAll(agent))
+    },
     strategy: strategyOf,
     catalogNames: declaredNamesOf,
     admitted, project,

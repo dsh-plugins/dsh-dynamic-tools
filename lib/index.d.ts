@@ -1,6 +1,5 @@
-/** 冻结工具头部，按路由选择 Responses 原生追加、按需声明或尾部文本披露。 */
-import z from 'schemastery';
-import type { HostAPI } from '@dsh-plugin/dsh-loader';
+/** 冻结工具头部，按路由选择原生机制（responses）、全量内联（inline）、按需声明（declare）或尾部文本披露（tail）。 */
+import z from '@deepseek-ai/schemastery';
 import type { Context } from '@deepseek-ai/cordis';
 /** Cordis plugin name. */
 export declare const name = "@dsh-plugin/dsh-dynamic-tools";
@@ -10,7 +9,7 @@ export declare const inject: string[];
 export interface Config {
     /** Install for agents that already exist when this plugin loads. */
     installExistingAgents: boolean;
-    /** Preset ids left untouched, so their own executor keeps the declaration path. */
+    /** Preset ids left untouched, so their own composition keeps the declaration path. */
     skipPresets: string[];
     dynamic: {
         /** Exact tool names disclosed at the conversation tail. */
@@ -44,7 +43,7 @@ export interface Config {
         /** Provider-route patterns restricted to that handling; empty matches every provider. */
         providers: string[];
     };
-    /** 仅显式配置的 HTTP/SSE Responses 路由使用 additional_tools。 */
+    /** 仅显式配置的 Responses 路由走 DSH 原生 ToolHistory 机制。 */
     responses: {
         routes: {
             provider: string;
@@ -62,12 +61,160 @@ export interface Config {
     maxParallelCalls: number;
 }
 /** Schemastery validation; invalid values fail at load. */
-export declare const Config: z<Config>;
+export declare const Config: z<Schemastery.ObjectS<NoInfer<{
+    installExistingAgents: z<boolean, boolean, "defined">;
+    skipPresets: z<string[], string[], "defined">;
+    dynamic: z<Schemastery.ObjectS<NoInfer<{
+        names: z<string[], string[], "defined">;
+        prefixes: z<string[], string[], "defined">;
+        inlineNames: z<string[], string[], "defined">;
+        inlineModels: z<string[], string[], "defined">;
+        inlineProviders: z<string[], string[], "defined">;
+    }>>, Schemastery.ObjectT<NoInfer<{
+        names: z<string[], string[], "defined">;
+        prefixes: z<string[], string[], "defined">;
+        inlineNames: z<string[], string[], "defined">;
+        inlineModels: z<string[], string[], "defined">;
+        inlineProviders: z<string[], string[], "defined">;
+    }>>, "defined">;
+    disclosure: z<Schemastery.ObjectS<NoInfer<{
+        mode: z<"schema" | "names", "schema" | "names", "defined">;
+        requireLoad: z<boolean, boolean, "defined">;
+        maxToolsPerMessage: z<number, number, "defined">;
+        maxSchemaBytes: z<number, number, "defined">;
+        maxMessageBytes: z<number, number, "defined">;
+        announceRemovals: z<boolean, boolean, "defined">;
+    }>>, Schemastery.ObjectT<NoInfer<{
+        mode: z<"schema" | "names", "schema" | "names", "defined">;
+        requireLoad: z<boolean, boolean, "defined">;
+        maxToolsPerMessage: z<number, number, "defined">;
+        maxSchemaBytes: z<number, number, "defined">;
+        maxMessageBytes: z<number, number, "defined">;
+        announceRemovals: z<boolean, boolean, "defined">;
+    }>>, "defined">;
+    declareOnLoad: z<Schemastery.ObjectS<NoInfer<{
+        models: z<string[], string[], "defined">;
+        providers: z<string[], string[], "defined">;
+    }>>, Schemastery.ObjectT<NoInfer<{
+        models: z<string[], string[], "defined">;
+        providers: z<string[], string[], "defined">;
+    }>>, "defined">;
+    responses: z<Schemastery.ObjectS<NoInfer<{
+        routes: z<({
+            provider?: string | null | undefined;
+            models?: string[] | null | undefined;
+        } & import("@deepseek-ai/cosmokit").Dict)[], Schemastery.ObjectT<NoInfer<{
+            provider: z<string, string, "defined">;
+            models: z<string[], string[], "defined">;
+        }>>[], "defined">;
+        overrides: z<({
+            provider?: string | null | undefined;
+            model?: string | null | undefined;
+            enabled?: boolean | null | undefined;
+        } & import("@deepseek-ai/cosmokit").Dict)[], Schemastery.ObjectT<NoInfer<{
+            provider: z<string, string, "defined">;
+            model: z<string, string, "defined">;
+            enabled: z<boolean, boolean, "defined">;
+        }>>[], "defined">;
+    }>>, Schemastery.ObjectT<NoInfer<{
+        routes: z<({
+            provider?: string | null | undefined;
+            models?: string[] | null | undefined;
+        } & import("@deepseek-ai/cosmokit").Dict)[], Schemastery.ObjectT<NoInfer<{
+            provider: z<string, string, "defined">;
+            models: z<string[], string[], "defined">;
+        }>>[], "defined">;
+        overrides: z<({
+            provider?: string | null | undefined;
+            model?: string | null | undefined;
+            enabled?: boolean | null | undefined;
+        } & import("@deepseek-ai/cosmokit").Dict)[], Schemastery.ObjectT<NoInfer<{
+            provider: z<string, string, "defined">;
+            model: z<string, string, "defined">;
+            enabled: z<boolean, boolean, "defined">;
+        }>>[], "defined">;
+    }>>, "defined">;
+    unavailableReasons: z<import("@deepseek-ai/cosmokit").Dict<string, string>, import("@deepseek-ai/cosmokit").Dict<string, string>, "defined">;
+    maxParallelCalls: z<number, number, "defined">;
+}>>, Schemastery.ObjectT<NoInfer<{
+    installExistingAgents: z<boolean, boolean, "defined">;
+    skipPresets: z<string[], string[], "defined">;
+    dynamic: z<Schemastery.ObjectS<NoInfer<{
+        names: z<string[], string[], "defined">;
+        prefixes: z<string[], string[], "defined">;
+        inlineNames: z<string[], string[], "defined">;
+        inlineModels: z<string[], string[], "defined">;
+        inlineProviders: z<string[], string[], "defined">;
+    }>>, Schemastery.ObjectT<NoInfer<{
+        names: z<string[], string[], "defined">;
+        prefixes: z<string[], string[], "defined">;
+        inlineNames: z<string[], string[], "defined">;
+        inlineModels: z<string[], string[], "defined">;
+        inlineProviders: z<string[], string[], "defined">;
+    }>>, "defined">;
+    disclosure: z<Schemastery.ObjectS<NoInfer<{
+        mode: z<"schema" | "names", "schema" | "names", "defined">;
+        requireLoad: z<boolean, boolean, "defined">;
+        maxToolsPerMessage: z<number, number, "defined">;
+        maxSchemaBytes: z<number, number, "defined">;
+        maxMessageBytes: z<number, number, "defined">;
+        announceRemovals: z<boolean, boolean, "defined">;
+    }>>, Schemastery.ObjectT<NoInfer<{
+        mode: z<"schema" | "names", "schema" | "names", "defined">;
+        requireLoad: z<boolean, boolean, "defined">;
+        maxToolsPerMessage: z<number, number, "defined">;
+        maxSchemaBytes: z<number, number, "defined">;
+        maxMessageBytes: z<number, number, "defined">;
+        announceRemovals: z<boolean, boolean, "defined">;
+    }>>, "defined">;
+    declareOnLoad: z<Schemastery.ObjectS<NoInfer<{
+        models: z<string[], string[], "defined">;
+        providers: z<string[], string[], "defined">;
+    }>>, Schemastery.ObjectT<NoInfer<{
+        models: z<string[], string[], "defined">;
+        providers: z<string[], string[], "defined">;
+    }>>, "defined">;
+    responses: z<Schemastery.ObjectS<NoInfer<{
+        routes: z<({
+            provider?: string | null | undefined;
+            models?: string[] | null | undefined;
+        } & import("@deepseek-ai/cosmokit").Dict)[], Schemastery.ObjectT<NoInfer<{
+            provider: z<string, string, "defined">;
+            models: z<string[], string[], "defined">;
+        }>>[], "defined">;
+        overrides: z<({
+            provider?: string | null | undefined;
+            model?: string | null | undefined;
+            enabled?: boolean | null | undefined;
+        } & import("@deepseek-ai/cosmokit").Dict)[], Schemastery.ObjectT<NoInfer<{
+            provider: z<string, string, "defined">;
+            model: z<string, string, "defined">;
+            enabled: z<boolean, boolean, "defined">;
+        }>>[], "defined">;
+    }>>, Schemastery.ObjectT<NoInfer<{
+        routes: z<({
+            provider?: string | null | undefined;
+            models?: string[] | null | undefined;
+        } & import("@deepseek-ai/cosmokit").Dict)[], Schemastery.ObjectT<NoInfer<{
+            provider: z<string, string, "defined">;
+            models: z<string[], string[], "defined">;
+        }>>[], "defined">;
+        overrides: z<({
+            provider?: string | null | undefined;
+            model?: string | null | undefined;
+            enabled?: boolean | null | undefined;
+        } & import("@deepseek-ai/cosmokit").Dict)[], Schemastery.ObjectT<NoInfer<{
+            provider: z<string, string, "defined">;
+            model: z<string, string, "defined">;
+            enabled: z<boolean, boolean, "defined">;
+        }>>[], "defined">;
+    }>>, "defined">;
+    unavailableReasons: z<import("@deepseek-ai/cosmokit").Dict<string, string>, import("@deepseek-ai/cosmokit").Dict<string, string>, "defined">;
+    maxParallelCalls: z<number, number, "defined">;
+}>>, "plain">;
 /**
- * Register the load tool, the frozen catalog per agent, and tail disclosure.
+ * Register the load tool, per-agent catalog tracking, stream projection, pre-step disclosure, and pre-execute guard.
  * @param ctx - plugin context owning every registration.
  * @param config - validated plugin configuration.
  */
-export declare function apply(ctx: Context & {
-    dshLoader: HostAPI;
-}, config: Config): Promise<void>;
+export declare function apply(ctx: Context, config: Config): Promise<void>;

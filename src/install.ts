@@ -1,11 +1,8 @@
 /**
- * Per-Agent installation of the frozen-catalog executor.
+ * Per-Agent registration of the frozen-catalog controller.
  *
- * Every installation is one plugin-owned effect, so unload releases exactly the
- * registrations this plugin made, and an agent's disposal releases its executor
- * immediately instead of retaining it until the plugin unloads. A scope that
- * already selected another executor keeps it: this plugin then stays out of the
- * declaration path instead of replacing that selection.
+ * DSH 0.4.1-alpha.1 removed `ToolsService.setExecutor`; interception now runs
+ * through `agent/pre-step`, `llm/stream`, and `tools/pre-execute`.
  *
  * @module dsh-dynamic-tools/install
  */
@@ -30,7 +27,7 @@ export interface InstallOptions {
   readonly executor: ExecutorOptions
   /** Preset ids this plugin leaves alone. */
   readonly skipPresets: readonly string[]
-  /** Executors by agent, shared with the disclosure listener. */
+  /** Executors by agent, shared with the pre-step, stream, and pre-execute listeners. */
   readonly executors: WeakMap<Agent, StableCatalogExecutor>
   /** Agents already reported, so each diagnostic appears once. */
   readonly reported: WeakSet<Agent>
@@ -44,11 +41,11 @@ function presetOf(ctx: Context, agent: Agent): string | undefined {
 }
 
 /**
- * Install the frozen-catalog executor for one agent.
- * @param ctx - plugin context that owns the registration.
- * @param agent - agent whose scope receives the executor.
+ * Register the frozen-catalog controller for one agent.
+ * @param ctx - plugin context that owns the cleanup effect.
+ * @param agent - agent to track.
  * @param options - installation settings.
- * @param release - disposer registry, so agent disposal can release the executor.
+ * @param release - disposer registry, so agent disposal can release the controller.
  */
 export function installAgent(
   ctx: Context,
@@ -71,26 +68,17 @@ export function installAgent(
     definitions: () => options.history.read(agent, executor.planStrategy()).definitions,
   }
   const executor: StableCatalogExecutor = new StableCatalogExecutor(ctx, agent, options.rules, options.executor, holder, options.host)
-  try {
-    const dispose = ctx.effect(() => {
-      const uninstall = agent.ctx.tools.setExecutor(executor)
-      options.executors.set(agent, executor)
-      return () => {
-        options.executors.delete(agent)
-        uninstall()
-      }
-    }, 'dsh-dynamic-tools: install frozen-catalog executor')
-    let released = false
-    release.set(agent, () => {
-      if (released) { return }
-      released = true
-      release.delete(agent)
-      dispose()
-    })
-  } catch (error: unknown) {
-    if (executor.planStrategy() === 'responses') { throw error }
-    if (options.reported.has(agent)) { return }
-    options.reported.add(agent)
-    ctx.logger.warn('dsh-dynamic-tools: cannot install for agent "%s": %o', agent.id, error)
-  }
+  const dispose = ctx.effect(() => {
+    options.executors.set(agent, executor)
+    return () => {
+      options.executors.delete(agent)
+    }
+  }, 'dsh-dynamic-tools: register frozen-catalog controller')
+  let released = false
+  release.set(agent, () => {
+    if (released) { return }
+    released = true
+    release.delete(agent)
+    dispose()
+  })
 }

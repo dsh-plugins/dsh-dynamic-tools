@@ -1,8 +1,8 @@
-/** 保持声明基线稳定，动态工具复用宿主执行管线，并按当步准入与已保存定义校验。 */
+/** 保持声明基线稳定，按策略投影顶层工具列表，并为 `tools/pre-execute` 提供准入与按需加载校验。 */
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import type { HostBindings } from './host.ts';
-import type { ToolBatchInput, ToolBatchResult, ToolDefinition, ToolExecutor, ToolModelInput } from '@deepseek-ai/dsh-tools';
 import { type ClassificationRules, type ToolSchemaLike } from './catalog.ts';
 import type { DisclosedEntry } from './disclosure.ts';
 import { type StrategyRules, type ToolStrategy } from './strategy.ts';
@@ -15,13 +15,13 @@ export interface DisclosureStateHandle {
     /** Definitions the model has read, in delivery order. */
     definitions(): ReadonlyMap<string, ToolSchemaLike>;
 }
-/** Runtime settings the executor reads on every step. */
+/** Runtime settings the controller reads on every step. */
 export interface ExecutorOptions {
     /** Whether a dynamic tool must be loaded before it may run. */
     readonly requireLoad: boolean;
     /** Configured denial reasons by tool name. */
     readonly unavailableReasons: Readonly<Record<string, string>>;
-    /** Concurrency used when the loop supplies none. */
+    /** Concurrency used when the loop supplies no limit. */
     readonly maxParallelCalls: number;
     /** Route matching rules for the declare-on-load strategy. */
     readonly strategyRules: StrategyRules;
@@ -29,9 +29,10 @@ export interface ExecutorOptions {
     readonly loadToolName: string;
 }
 /**
- * Executes the frozen declaration head plus admitted dynamic tools.
+ * Tracks the frozen declaration head per agent and computes per-step projections
+ * and pre-execute denials for DSH 0.4.1-alpha.1 native hooks.
  */
-export declare class StableCatalogExecutor implements ToolExecutor {
+export declare class StableCatalogExecutor {
     private readonly ctx;
     private readonly agent;
     private readonly rules;
@@ -46,8 +47,6 @@ export declare class StableCatalogExecutor implements ToolExecutor {
     private lastAdmitted;
     private noWiderSandbox;
     private stepCatalog;
-    /** Names the current batch's step admits. */
-    private admittedNames;
     /** Strategy settled by the current step's assembly, so every reader agrees. */
     private stepStrategy;
     private stepRoute;
@@ -67,20 +66,19 @@ export declare class StableCatalogExecutor implements ToolExecutor {
      * @param tools - definitions this step admits, in registry order.
      * @returns the frozen model-facing catalog.
      */
-    describe(tools: readonly ToolDefinition[]): ToolModelInput;
+    describe(tools: readonly ToolDefinition[]): {
+        schemas: ToolSchemaLike[];
+    };
     /**
-     * Execute one batch against the frozen head and the admitted dynamic set.
-     * @param input - original calls, admission, agent, and logging step.
-     * @returns settled results in model order.
+     * 供 `tools/pre-execute` 校验：对需要按需加载的动态工具要求先调用 `tool_load`，
+     * 对已声明但当前未准入的工具返回配置好的不可用原因。
+     * @param name - tool name the model called.
+     * @param admittedNames - tool names currently admitted for this agent.
+     * @returns denial message string, or undefined to allow execution.
      */
-    execute(input: ToolBatchInput): Promise<ToolBatchResult>;
+    checkPreExecute(name: string, admittedNames: ReadonlySet<string>): string | undefined;
     /**
      * How this step's route receives dynamic tools.
-     *
-     * The assembly that described this step's head fixes it once. Every later
-     * reader in the same step — declaration names, the load requirement, the
-     * disclosure listener — sees that one decision, so a model switch cannot make
-     * the head and the announcement disagree.
      * @returns the recorded strategy, or the current route's before any assembly.
      */
     planStrategy(): ToolStrategy;
@@ -97,34 +95,12 @@ export declare class StableCatalogExecutor implements ToolExecutor {
     private capture;
     /**
      * Append every loaded definition to the frozen head.
-     * A loaded tool the step still admits uses its live definition, so argument
-     * validation matches the call it will run; a tool that no longer admits keeps
-     * the definition the model read, because the head must not shrink.
      * @param catalog - frozen declaration head.
      * @returns the head followed by the loaded definitions, in load order.
      */
     private withDeclared;
-    /**
-     * Report once that a declare route cannot load anything because the frozen
-     * head does not declare the load tool.
-     */
+    /** Report once that a declare route cannot load anything because the load tool is absent from its frozen head. */
     private reportMissingLoadTool;
-    /**
-     * Resolve one call name: the step's admission first, then the registered
-     * definition for a name the head declares or the model was told about.
-     * @param name - tool name the model called.
-     * @param scope - calling agent scope.
-     * @param toolSet - step admission, when one exists.
-     * @returns the definition to run, or undefined for an unknown tool.
-     */
-    private resolve;
-    /**
-     * Decide the model-facing denial for a declared but unadmitted name, and for a
-     * dynamic tool that must be loaded first. Runs before policy and approval.
-     * @param name - tool name the model called.
-     * @returns the denial, or undefined to let dispatch proceed.
-     */
-    private reject;
     /** Whether a dynamic tool must be loaded before it may run on this route. */
     private requiresLoad;
 }
